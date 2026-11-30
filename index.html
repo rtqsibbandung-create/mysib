@@ -788,6 +788,7 @@ textarea {
         <button class="nav-item" data-page="kartuSpp">🪪 <span>Kartu SPP</span></button>
         <button class="nav-item admin-only" data-page="pengguna">👤 <span>Pengguna</span></button>
         <button class="nav-item admin-only" data-page="pengaturan">⚙️ <span>Pengaturan</span></button>
+        <button class="nav-item" data-page="rapor">🎓 <span>Rapor</span></button>
       </div>
     </aside>
 
@@ -797,8 +798,9 @@ textarea {
       <button data-page="dashboard" class="active">🏠<span>Home</span></button>
       <button data-page="siswa">👨‍🎓<span>Siswa</span></button>
       <button data-page="presensi">🟢<span>Absen</span></button>
-      <button data-page="jurnal">📝<span>Jurnal</span></button>
+      <button class="nav-item" data-page="rapor">🎓 <span>Rapor</span></button>
       <button data-page="laporan">📑<span>Laporan</span></button>
+      
     </nav>
   </section>
 
@@ -947,9 +949,9 @@ function navigate(page){
 }
 
 function renderPage(){
-  const titles = { dashboard:'Dashboard', guru:'Data Guru', kelas:'Data Kelas', siswa:'Data Siswa', mapel:'Mata Pelajaran', jadwal:'Jadwal Mengajar', presensi:'Presensi Siswa', nilai:'Nilai Siswa', jurnal:'Jurnal Mengajar', catatan:'Catatan Siswa', laporan:'Laporan & Rekap', pengguna:'Data Pengguna', pengaturan:'Pengaturan Lembaga', spp:'Pembayaran SPP', kartuSpp:'Kartu SPP Siswa' };
+  const titles = { dashboard:'Dashboard', guru:'Data Guru', kelas:'Data Kelas', siswa:'Data Siswa', rapor:'Pengisian Rapor', mapel:'Mata Pelajaran', jadwal:'Jadwal Mengajar', presensi:'Presensi Siswa', nilai:'Nilai Siswa', jurnal:'Jurnal Mengajar', catatan:'Catatan Siswa', laporan:'Laporan & Rekap', pengguna:'Data Pengguna', pengaturan:'Pengaturan Lembaga', spp:'Pembayaran SPP', kartuSpp:'Kartu SPP Siswa' };
   if ($('pageTitle'))$('pageTitle').textContent = titles[state.page] || 'Dashboard';
-  const fn = { dashboard:renderDashboard, guru:()=>renderCrud('GURU'), kelas:()=>renderCrud('KELAS'), siswa:renderSiswa, mapel:()=>renderCrud('MAPEL'), jadwal:()=>renderCrud('JADWAL'), presensi:renderPresensi, nilai:()=>renderCrud('NILAI'), jurnal:()=>renderCrud('JURNAL'), catatan:()=>renderCrud('CATATAN_SISWA'), pengguna:()=>renderCrud('PENGGUNA'), laporan:renderLaporan, pengaturan:renderPengaturan, spp:renderSppPage, kartuSpp:renderKartuSpp };
+  const fn = { dashboard:renderDashboard, guru:()=>renderCrud('GURU'), kelas:()=>renderCrud('KELAS'), siswa:renderSiswa, rapor:renderRapor, mapel:()=>renderCrud('MAPEL'), jadwal:()=>renderCrud('JADWAL'), presensi:renderPresensi, nilai:()=>renderCrud('NILAI'), jurnal:()=>renderCrud('JURNAL'), catatan:()=>renderCrud('CATATAN_SISWA'), pengguna:()=>renderCrud('PENGGUNA'), laporan:renderLaporan, pengaturan:renderPengaturan, spp:renderSppPage, kartuSpp:renderKartuSpp };
   if(fn[state.page]) fn[state.page]();
 }
 
@@ -2626,6 +2628,659 @@ function importCsv() {
 
   reader.readAsText(file);
 }
+
+// ==========================================
+// MODUL PENGISIAN RAPOR (PREDIKAT A - D)
+// ==========================================
+let raporFilterKelas = '';
+
+function gradeDropdownHtml(id, selectedVal = 'A') {
+  const grades = ['A', 'B', 'C', 'D'];
+  return `
+    <select id="${id}" class="input">
+      ${grades.map(g => `<option value="${g}" ${String(selectedVal).toUpperCase() === g ? 'selected' : ''}>${g}</option>`).join('')}
+    </select>
+  `;
+}
+
+function hitungRekapAbsensiSiswa(siswaId) {
+  const rows = (state.data.PRESENSI || []).filter(p => String(p.SISWA_ID) === String(siswaId));
+  let h = 0, s = 0, i = 0, a = 0;
+  rows.forEach(r => {
+    const st = String(r.STATUS || '').toUpperCase().trim();
+    if (st === 'H' || st === 'HADIR') h++;
+    else if (st === 'S' || st === 'SAKIT') s++;
+    else if (st === 'I' || st === 'IZIN') i++;
+    else if (st === 'A' || st === 'ALPA' || st === 'ALPHA') a++;
+  });
+  return `H: ${h} | S: ${s} | I: ${i} | A: ${a}`;
+}
+
+function getNamaWaliKelas(kelasObj) {
+  if (!kelasObj || !kelasObj.WALI_GURU_ID) return '-';
+  const guru = (state.data.GURU || []).find(g => String(g.ID) === String(kelasObj.WALI_GURU_ID));
+  return guru ? guru.NAMA : '-';
+}
+
+function renderRapor() {
+  const settings = (state.data.PENGATURAN || [])[0] || {};
+  const listKelas = state.data.KELAS || [];
+  const listSiswa = state.data.SISWA || [];
+  const listRapor = state.data.RAPOR || [];
+
+  const kelasMap = {};
+  listKelas.forEach(k => { kelasMap[String(k.ID)] = k; });
+
+  const siswaMap = {};
+  listSiswa.forEach(s => { siswaMap[String(s.ID)] = s; });
+
+  const filteredRapor = raporFilterKelas
+    ? listRapor.filter(r => String(r.KELAS_ID) === String(raporFilterKelas))
+    : listRapor;
+
+  $('content').innerHTML = `
+    <div id="printArea"></div>
+
+<div class="page-head no-print">
+      <div>
+        <h2>Pengisian Rapor</h2>
+        <div class="muted">Input capaian predikat A–D per siswa dan cetak lembar rapor</div>
+      </div>
+      <div class="actions">
+        <button class="btn secondary" onclick="refreshRaporData()">🔄 Refresh</button>
+        <button class="btn primary" onclick="openRaporForm()">＋ Isi / Edit Rapor</button>
+      </div>
+    </div>
+
+    <div class="card no-print">
+      <div class="form-grid" style="grid-template-columns: repeat(2, 1fr); margin-bottom: 12px;">
+        <label>Filter Kelas
+          <select id="raporFilterKelasSelect" onchange="onRaporKelasFilterChange(this.value)">
+            <option value="">-- Semua Kelas --</option>
+            ${listKelas.map(k => `
+              <option value="${esc(k.ID)}" ${raporFilterKelas === String(k.ID) ? 'selected' : ''}>
+                ${esc(k.NAMA_KELAS || k.NAMA)}
+              </option>
+            `).join('')}
+          </select>
+        </label>
+        <label>Tahun Pelajaran / Semester Aktif
+          <input type="text" readonly value="${esc(settings.TAHUN_PELAJARAN || '2026/2027')} · Sem ${esc(settings.SEMESTER || '1')}">
+        </label>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Nama</th>
+              <th>Kelas</th>
+              <th>Tahfizh</th>
+              <th>Tahsin</th>
+              <th>Muatan Dirosat</th>
+              <th>Kedisiplinan</th>
+              <th>Absensi</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredRapor.length === 0 ? `
+              <tr><td colspan="8" style="text-align:center; padding:18px;" class="muted">Belum ada data rapor tersimpan.</td></tr>
+            ` : filteredRapor.map(r => {
+              const s = siswaMap[String(r.SISWA_ID)] || {};
+              const k = kelasMap[String(r.KELAS_ID || s.KELAS_ID)] || {};
+              return `
+                <tr>
+                  <td><strong>${esc(s.NAMA || r.SISWA_ID)}</strong></td>
+                  <td><span class="badge info">${esc(k.NAMA_KELAS || k.NAMA || '-')}</span></td>
+                  <td><span class="badge ok">${esc(r.CAPAIAN_TAHFIZH || '-')}</span></td>
+                  <td><span class="badge ok">${esc(r.CAPAIAN_TAHSIN || '-')}</span></td>
+                  <td><span class="badge ok">${esc(r.MUATAN_DIROSAT || '-')}</span></td>
+                  <td><span class="badge ok">${esc(r.KEPRIBADIAN || '-')}</span></td>
+                  <td>${esc(r.ABSENSI_RINGKAS || hitungRekapAbsensiSiswa(r.SISWA_ID))}</td>
+                  <td class="table-actions">
+                    <button class="btn secondary" onclick="openRaporForm('${esc(r.ID)}')">Edit</button>
+                    <button class="btn primary" style="background:#0284c7;" onclick="cetakRaporPdf('${esc(r.ID)}')">🖨️ Cetak</button>
+                    <button class="btn danger" onclick="removeRow('RAPOR', '${esc(r.ID)}')">Hapus</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function onRaporKelasFilterChange(val) {
+  raporFilterKelas = val;
+  renderRapor();
+}
+
+function openRaporForm(raporId = null) {
+  const settings = (state.data.PENGATURAN || [])[0] || {};
+  const existing = raporId ? (state.data.RAPOR || []).find(x => String(x.ID) === String(raporId)) : {};
+  const listSiswa = state.data.SISWA || [];
+  const listKelas = state.data.KELAS || [];
+
+  const kelasMap = {};
+  listKelas.forEach(k => { kelasMap[String(k.ID)] = k; });
+
+  const initialSiswaId = existing?.SISWA_ID || (listSiswa[0]?.ID || '');
+  const initialSiswa = listSiswa.find(s => String(s.ID) === String(initialSiswaId)) || {};
+  const initialKelasId = existing?.KELAS_ID || initialSiswa.KELAS_ID || '';
+  const initialKelas = kelasMap[String(initialKelasId)] || {};
+  const initialAbsen = existing?.ABSENSI_RINGKAS || (initialSiswaId ? hitungRekapAbsensiSiswa(initialSiswaId) : 'H: 0 | S: 0 | I: 0 | A: 0');
+  const initialKepsek = existing?.TTD_KEPALA_SEKOLAH || settings.KEPALA_SEKOLAH || 'Kepala Sekolah';
+  const initialWalikelas = existing?.TTD_WALIKELAS || getNamaWaliKelas(initialKelas);
+  const initialOrtu = existing?.TTD_ORANG_TUA || initialSiswa.NAMA_AYAH || initialSiswa.NAMA_IBU || 'Orang Tua / Wali';
+
+  const html = `
+    <form id="raporForm">
+      <div class="form-grid">
+        <label>1. Nama Siswa
+          <select id="rpr_SISWA_ID" required onchange="onRaporSiswaChange(this.value)">
+            <option value="">-- Pilih Siswa --</option>
+            ${listSiswa.map(s => `
+              <option value="${esc(s.ID)}" ${String(initialSiswaId) === String(s.ID) ? 'selected' : ''}>
+                ${esc(s.NAMA)} (${esc(s.NIS || '-')})
+              </option>
+            `).join('')}
+          </select>
+        </label>
+
+        <label>2. Kelas
+          <select id="rpr_KELAS_ID" required onchange="onRaporKelasChange(this.value)">
+            <option value="">-- Pilih Kelas --</option>
+            ${listKelas.map(k => `
+              <option value="${esc(k.ID)}" ${String(initialKelasId) === String(k.ID) ? 'selected' : ''}>
+                ${esc(k.NAMA_KELAS || k.NAMA)}
+              </option>
+            `).join('')}
+          </select>
+        </label>
+
+        <label>3a. Capaian Tahfizh (Predikat A–D)
+  ${gradeDropdownHtml('rpr_CAPAIAN_TAHFIZH', existing?.CAPAIAN_TAHFIZH || 'A')}
+</label>
+<label>3b. Inputan / Uraian Tahfizh
+  <input type="text" id="rpr_URAIAN_TAHFIZH" placeholder="Contoh: Juz 30 (An-Naba - An-Nas)" value="${esc(existing?.URAIAN_TAHFIZH || '')}">
+</label>
+
+<label>4a. Capaian Tahsin (Predikat A–D)
+  ${gradeDropdownHtml('rpr_CAPAIAN_TAHSIN', existing?.CAPAIAN_TAHSIN || 'A')}
+</label>
+<label>4b. Inputan / Uraian Tahsin
+  <input type="text" id="rpr_URAIAN_TAHSIN" placeholder="Contoh: Tilawah lancar, hukum nun mati & mim mati" value="${esc(existing?.URAIAN_TAHSIN || '')}">
+</label>
+
+<label>5a. Muatan Dirosat (Predikat A–D)
+  ${gradeDropdownHtml('rpr_MUATAN_DIROSAT', existing?.MUATAN_DIROSAT || 'A')}
+</label>
+<label>5b. Inputan / Uraian Muatan Dirosat
+  <input type="text" id="rpr_URAIAN_DIROSAT" placeholder="Contoh: Fiqih ibadah harian & adab" value="${esc(existing?.URAIAN_DIROSAT || '')}">
+</label>
+        <label>6. Kedisiplinan (A–D)
+          ${gradeDropdownHtml('rpr_KEPRIBADIAN', existing?.KEPRIBADIAN || 'A')}
+        </label>
+
+        <label class="full-col">7. Absensi (Otomatis dari Presensi, bisa disesuaikan)
+          <input type="text" id="rpr_ABSENSI_RINGKAS" value="${esc(initialAbsen)}">
+        </label>
+
+        <label class="full-col">Catatan Guru
+  <textarea id="rpr_CATATAN_GURU" placeholder="Tuliskan catatan perkembangan atau motivasi untuk siswa...">${esc(existing?.CATATAN_GURU || '')}</textarea>
+</label>
+
+        <label>8. Ttd Kepala Sekolah
+          <input type="text" id="rpr_TTD_KEPALA_SEKOLAH" value="${esc(initialKepsek)}">
+        </label>
+
+        <label>9. Ttd Walikelas
+          <input type="text" id="rpr_TTD_WALIKELAS" value="${esc(initialWalikelas)}">
+        </label>
+
+        <label class="full-col">10. Ttd Orang Tua
+          <input type="text" id="rpr_TTD_ORANG_TUA" value="${esc(initialOrtu)}">
+        </label>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn secondary" onclick="closeModal()">Batal</button>
+        <button type="submit" class="btn primary">💾 Simpan Rapor</button>
+      </div>
+    </form>
+  `;
+
+  openModal(raporId ? 'Edit Rapor Siswa' : 'Input Rapor Siswa', html);
+
+  $('raporForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const record = {
+      ID: existing?.ID || '',
+      TAHUN_PELAJARAN: settings.TAHUN_PELAJARAN || '2026/2027',
+      SEMESTER: settings.SEMESTER || '1',
+      TANGGAL: existing?.TANGGAL || today(),
+      SISWA_ID: $('rpr_SISWA_ID').value,
+      KELAS_ID: $('rpr_KELAS_ID').value,
+      CAPAIAN_TAHFIZH: $('rpr_CAPAIAN_TAHFIZH').value,
+URAIAN_TAHFIZH: $('rpr_URAIAN_TAHFIZH').value,
+CAPAIAN_TAHSIN: $('rpr_CAPAIAN_TAHSIN').value,
+URAIAN_TAHSIN: $('rpr_URAIAN_TAHSIN').value,
+MUATAN_DIROSAT: $('rpr_MUATAN_DIROSAT').value,
+URAIAN_DIROSAT: $('rpr_URAIAN_DIROSAT').value,
+KEPRIBADIAN: $('rpr_KEPRIBADIAN').value,
+      ABSENSI_RINGKAS: $('rpr_ABSENSI_RINGKAS').value,
+      CATATAN_GURU: $('rpr_CATATAN_GURU').value,
+      TTD_KEPALA_SEKOLAH: $('rpr_TTD_KEPALA_SEKOLAH').value,
+      TTD_WALIKELAS: $('rpr_TTD_WALIKELAS').value,
+      TTD_ORANG_TUA: $('rpr_TTD_ORANG_TUA').value
+    };
+
+    if (!record.SISWA_ID) {
+      toast('Pilih siswa terlebih dahulu.');
+      return;
+    }
+
+try {
+      showLoading(true);
+      const saved = await call('apiSave', 'RAPOR', record, state.user.USERNAME);
+      
+      // Langsung perbarui state lokal dulu supaya instan muncul tanpa jeda
+      state.data.RAPOR = state.data.RAPOR || [];
+      const idx = state.data.RAPOR.findIndex(x => String(x.ID) === String(saved.ID));
+      if (idx > -1) state.data.RAPOR[idx] = saved;
+      else state.data.RAPOR.push(saved);
+
+      toast('Rapor berhasil disimpan.');
+      closeModal();
+      renderRapor();
+
+      // Sinkronkan ulang dengan server di latar belakang
+      await refreshRaporData(true);
+    } catch (err) {
+      toast('Gagal menyimpan rapor: ' + err.message);
+    } finally {
+      showLoading(false);
+    }
+  };
+}
+
+function onRaporSiswaChange(siswaId) {
+  const siswa = (state.data.SISWA || []).find(s => String(s.ID) === String(siswaId));
+  if (!siswa) return;
+  if (siswa.KELAS_ID && $('rpr_KELAS_ID')) {
+    $('rpr_KELAS_ID').value = siswa.KELAS_ID;
+    onRaporKelasChange(siswa.KELAS_ID);
+  }
+  if ($('rpr_ABSENSI_RINGKAS')) {
+    $('rpr_ABSENSI_RINGKAS').value = hitungRekapAbsensiSiswa(siswaId);
+  }
+  if ($('rpr_TTD_ORANG_TUA')) {
+    $('rpr_TTD_ORANG_TUA').value = siswa.NAMA_AYAH || siswa.NAMA_IBU || 'Orang Tua / Wali';
+  }
+}
+
+function onRaporKelasChange(kelasId) {
+  const kelas = (state.data.KELAS || []).find(k => String(k.ID) === String(kelasId));
+  if (kelas && $('rpr_TTD_WALIKELAS')) {
+    $('rpr_TTD_WALIKELAS').value = getNamaWaliKelas(kelas);
+  }
+}
+
+function getRaporLogoUrl_() {
+  const fromLocalStorage = localStorage.getItem('logo.jpg');
+  if (fromLocalStorage && fromLocalStorage.trim()) {
+    return fromLocalStorage.trim();
+  }
+
+  const settings = (state.data.PENGATURAN || [])[0] || {};
+  if (settings.LOGO_URL && settings.LOGO_URL.trim()) {
+    const match = String(settings.LOGO_URL).trim().match(/\/d\/([a-zA-Z0-9_-]+)/);
+    return match && match[1]
+      ? `https://lh3.googleusercontent.com/d/${match[1]}`
+      : settings.LOGO_URL.trim();
+  }
+
+  return './logo.jpg';
+}
+
+function cetakRaporPdf(raporId) {
+  const rapor = (state.data.RAPOR || []).find(r => String(r.ID) === String(raporId));
+  if (!rapor) {
+    toast('Data rapor tidak ditemukan.');
+    return;
+  }
+
+  const siswa = (state.data.SISWA || []).find(s => String(s.ID) === String(rapor.SISWA_ID)) || {};
+  const kelas = (state.data.KELAS || []).find(k => String(k.ID) === String(rapor.KELAS_ID || siswa.KELAS_ID)) || {};
+  const settings = (state.data.PENGATURAN || [])[0] || {};
+  const printArea = $('printArea');
+  if (!printArea) return;
+
+  const logoUrl = getRaporLogoUrl_();
+
+  printArea.style.display = 'block';
+  printArea.innerHTML = `
+    <style>
+      @media print {
+        @page {
+          size: A4 portrait;
+          margin: 12mm 16mm;
+        }
+        body, html {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        .modal, .modal-backdrop, .toast, .loading {
+          display: none !important;
+          visibility: hidden !important;
+        }
+        #printArea {
+          position: static !important;
+          width: 100% !important;
+          background: #ffffff !important;
+          box-shadow: none !important;
+        }
+      }
+
+      .rapor-a4 {
+        position: relative;
+        font-family: 'Segoe UI', Arial, sans-serif;
+        font-size: 14px;
+        line-height: 1.45;
+        color: #0f172a;
+        background: #ffffff !important;
+        box-shadow: none !important;
+        border: none !important;
+        width: 100%;
+        min-height: 255mm;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+
+      .rapor-watermark {
+        position: absolute;
+        top: 52%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 72%;
+        max-width: 460px;
+        opacity: 0.09;
+        pointer-events: none;
+        z-index: 0;
+        user-select: none;
+      }
+
+      .rapor-watermark img {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+
+      .rapor-konten {
+        position: relative;
+        z-index: 1;
+      }
+
+      .rapor-kop {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        border-bottom: 3px double #0f172a;
+        padding-bottom: 8px;
+        margin-bottom: 14px;
+      }
+
+      .rapor-kop-logo {
+        width: 115px;
+        height: auto;
+        flex-shrink: 0;
+        object-fit: contain;
+      }
+
+      .rapor-kop-teks {
+        flex: 1;
+        text-align: center;
+      }
+
+      .rapor-kop-teks h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+      }
+
+      .rapor-kop-teks p {
+        margin: 3px 0 0;
+        font-size: 14px;
+        color: #334155;
+      }
+
+      .rapor-judul {
+        text-align: center;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: underline;
+        margin: 0 0 14px;
+        letter-spacing: 0.5px;
+      }
+
+      .rapor-meta {
+        width: 100%;
+        margin-bottom: 14px;
+        font-size: 14px;
+        border-collapse: collapse;
+      }
+
+      .rapor-meta td {
+        padding: 3px 2px;
+        vertical-align: top;
+      }
+
+      .rapor-tabel {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 14px;
+        font-size: 14px;
+      }
+
+      .rapor-tabel th {
+        background-color: rgba(241, 245, 249, 0.9) !important;
+        border: 1.5px solid #1e293b;
+        padding: 8px;
+        font-weight: 700;
+        font-size: 14px;
+      }
+
+      .rapor-tabel td {
+        border: 1.5px solid #334155;
+        padding: 8px 10px;
+        vertical-align: middle;
+        background-color: rgba(255, 255, 255, 0.75) !important;
+      }
+
+      .rapor-absen {
+        border: 1.5px solid #334155;
+        background-color: rgba(248, 250, 252, 0.85) !important;
+        padding: 8px 14px;
+        margin-bottom: 14px;
+        font-size: 14px;
+      }
+
+      .rapor-catatan {
+        border: 1.5px solid #334155 !important;
+        background-color: rgba(255, 255, 255, 0.75) !important;
+        padding: 10px 14px;
+        margin-bottom: 14px;
+        text-align: justify;
+        font-size: 14px;
+      }
+
+      .rapor-catatan-isi {
+        margin-top: 6px;
+        white-space: pre-line;
+        text-align: justify;
+        background: transparent !important;
+      }
+
+      .rapor-ttd {
+        display: flex;
+        justify-content: space-between;
+        text-align: center;
+        margin-top: 12px;
+        font-size: 14px;
+        background: transparent !important;
+        page-break-inside: avoid;
+      }
+
+      .rapor-ttd-kolom {
+        width: 31%;
+        background: transparent !important;
+      }
+
+      .rapor-ttd-spasi {
+        height: 52px;
+      }
+
+      .rapor-ttd-nama {
+        font-weight: 700;
+        text-decoration: underline;
+      }
+    </style>
+
+    <div class="rapor-a4">
+      <div class="rapor-watermark">
+        <img src="${esc(logoUrl)}" alt="Watermark Logo" onerror="this.parentElement.style.display='none'">
+      </div>
+
+      <div class="rapor-konten">
+        <div class="rapor-kop">
+          <img class="rapor-kop-logo" src="${esc(logoUrl)}" alt="Logo Lembaga" onerror="this.style.display='none'">
+          <div class="rapor-kop-teks">
+            <h2>${esc(settings.NAMA_LEMBAGA || 'LEMBAGA PENDIDIKAN')}</h2>
+            <p>${esc(settings.ALAMAT || '')}</p>
+          </div>
+        </div>
+
+        <div class="rapor-judul">LAPORAN HASIL BELAJAR SISWA (RAPOR)</div>
+
+        <table class="rapor-meta">
+          <tr>
+            <td width="18%"><strong>Nama Siswa</strong></td>
+            <td width="2%">:</td>
+            <td width="32%">${esc(siswa.NAMA || '-')}</td>
+            <td width="20%"><strong>Tahun / Sem</strong></td>
+            <td width="2%">:</td>
+            <td width="26%">${esc(rapor.TAHUN_PELAJARAN || settings.TAHUN_PELAJARAN || '-')} / ${esc(rapor.SEMESTER || settings.SEMESTER || '-')}</td>
+          </tr>
+          <tr>
+            <td><strong>Kelas</strong></td>
+            <td>:</td>
+            <td>${esc(kelas.NAMA_KELAS || kelas.NAMA || '-')}</td>
+            <td><strong>NIS / NISN</strong></td>
+            <td>:</td>
+            <td>${esc(siswa.NIS || '-')} / ${esc(siswa.NISN || '-')}</td>
+          </tr>
+        </table>
+
+        <table class="rapor-tabel">
+          <thead>
+            <tr>
+              <th style="width: 7%; text-align: center;">No</th>
+              <th style="width: 27%; text-align: left;">Komponen Penilaian</th>
+              <th style="text-align: left;">Capaian / Uraian</th>
+              <th style="width: 15%; text-align: center;">Predikat</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="text-align: center;">1</td>
+              <td>Capaian Tahfizh</td>
+              <td>${esc(rapor.URAIAN_TAHFIZH || '-')}</td>
+              <td style="text-align: center;"><strong>${esc(rapor.CAPAIAN_TAHFIZH || '-')}</strong></td>
+            </tr>
+            <tr>
+              <td style="text-align: center;">2</td>
+              <td>Capaian Tahsin</td>
+              <td>${esc(rapor.URAIAN_TAHSIN || '-')}</td>
+              <td style="text-align: center;"><strong>${esc(rapor.CAPAIAN_TAHSIN || '-')}</strong></td>
+            </tr>
+            <tr>
+              <td style="text-align: center;">3</td>
+              <td>Muatan Dirosat</td>
+              <td>${esc(rapor.URAIAN_DIROSAT || '-')}</td>
+              <td style="text-align: center;"><strong>${esc(rapor.MUATAN_DIROSAT || '-')}</strong></td>
+            </tr>
+            <tr>
+              <td style="text-align: center;">4</td>
+              <td>Kepribadian</td>
+              <td style="color: #64748b;">-</td>
+              <td style="text-align: center;"><strong>${esc(rapor.KEPRIBADIAN || '-')}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="rapor-absen">
+          <strong>Rekap Absensi:</strong> ${esc(rapor.ABSENSI_RINGKAS || hitungRekapAbsensiSiswa(rapor.SISWA_ID))}
+        </div>
+
+        <div class="rapor-catatan">
+          <strong>Catatan Guru:</strong>
+          <div class="rapor-catatan-isi">${esc(rapor.CATATAN_GURU || '-')}</div>
+        </div>
+
+        <div class="rapor-ttd">
+          <div class="rapor-ttd-kolom">
+            <div>Mengetahui,</div>
+            <div>Kepala Sekolah</div>
+            <div class="rapor-ttd-spasi"></div>
+            <div class="rapor-ttd-nama">${esc(rapor.TTD_KEPALA_SEKOLAH || settings.KEPALA_SEKOLAH || '....................')}</div>
+          </div>
+          <div class="rapor-ttd-kolom">
+            <div><br></div>
+            <div>Walikelas</div>
+            <div class="rapor-ttd-spasi"></div>
+            <div class="rapor-ttd-nama">${esc(rapor.TTD_WALIKELAS || '....................')}</div>
+          </div>
+          <div class="rapor-ttd-kolom">
+            <div><br></div>
+            <div>Orang Tua / Wali</div>
+            <div class="rapor-ttd-spasi"></div>
+            <div class="rapor-ttd-nama">${esc(rapor.TTD_ORANG_TUA || '....................')}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  window.print();
+  setTimeout(() => { printArea.style.display = 'none'; }, 1000);
+}
+
+async function refreshRaporData(silent = false) {
+  try {
+    if (!silent) showLoading(true);
+    const [raporRows, presensiRows] = await Promise.all([
+      call('apiList', 'RAPOR'),
+      call('apiList', 'PRESENSI')
+    ]);
+    state.data.RAPOR = raporRows || [];
+    state.data.PRESENSI = presensiRows || [];
+    renderRapor();
+    if (!silent) toast('Data rapor diperbarui.');
+  } catch (err) {
+    toast('Gagal memuat ulang rapor: ' + err.message);
+  } finally {
+    if (!silent) showLoading(false);
+  }
+}
+
 </script>
 </body>
 </html>
