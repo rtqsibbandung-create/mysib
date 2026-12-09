@@ -1056,19 +1056,48 @@ function fieldHtml(sheet, k, val = '') {
     </label>`;
   }
 
-  // 6. SISWA_ID: Tampilkan NIS + Nama + Kelas di dropdown
+  // 6. SISWA_ID: Khusus SPP dilengkapi Filter Kelas & Pencarian Nama/NIS
   if (k === 'SISWA_ID') {
     const kelasMap = {};
     (state.data.KELAS || []).forEach(kl => { kelasMap[String(kl.ID)] = kl.NAMA_KELAS || kl.NAMA || ''; });
 
+    const optionsHtml = (state.data.SISWA || []).map(x => {
+      const kId = String(x.KELAS_ID || x.KELAS || '');
+      const namaKelas = kelasMap[kId] || '';
+      const labelSiswa = `${x.NIS ? x.NIS + ' - ' : ''}${x.NAMA}${namaKelas ? ' (' + namaKelas + ')' : ''}`;
+      return `<option value="${esc(x.ID)}" data-kelas="${esc(kId)}" data-search="${esc((x.NAMA + ' ' + (x.NIS || '') + ' ' + namaKelas).toLowerCase())}" ${String(val) === String(x.ID) ? 'selected' : ''}>${esc(labelSiswa)}</option>`;
+    }).join('');
+
+    if (sheet === 'PEMBAYARAN_SPP') {
+      return `
+        <div class="full-col" style="background:#f8fafc; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:6px 0 8px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:8px;">
+            <div>
+              <label style="margin-top:0;">Filter Kelas Santri</label>
+              <select id="sppFormFilterKelas">
+                <option value="">-- Semua Kelas --</option>
+                ${(state.data.KELAS || []).map(kl => `<option value="${esc(kl.ID)}">${esc(kl.NAMA_KELAS || kl.NAMA)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label style="margin-top:0;">Cari Nama / NIS</label>
+              <input type="text" id="sppFormSearchSiswa" placeholder="Ketik nama atau NIS...">
+            </div>
+          </div>
+          <label style="margin-top:0;">Pilih Santri / Siswa
+            <select name="${k}" required>
+              <option value="">-- Pilih Siswa --</option>
+              ${optionsHtml}
+            </select>
+          </label>
+        </div>
+      `;
+    }
+
     return `<label>Siswa
       <select name="${k}" required>
         <option value="">-- Pilih Siswa --</option>
-        ${(state.data.SISWA || []).map(x => {
-          const namaKelas = kelasMap[String(x.KELAS_ID || x.KELAS)] || '';
-          const labelSiswa = `${x.NIS ? x.NIS + ' - ' : ''}${x.NAMA}${namaKelas ? ' (' + namaKelas + ')' : ''}`;
-          return `<option value="${esc(x.ID)}" data-kelas="${esc(x.KELAS_ID || x.KELAS || '')}" ${String(val) === String(x.ID) ? 'selected' : ''}>${esc(labelSiswa)}</option>`;
-        }).join('')}
+        ${optionsHtml}
       </select>
     </label>`;
   }
@@ -1114,10 +1143,60 @@ function openForm(sheet, rowOrId = {}) {
     </form>`
   );
 
-  // Otomatis isi dropdown Kelas saat Siswa dipilih
   const selSiswa = document.querySelector('#recordForm select[name="SISWA_ID"]');
   const selKelas = document.querySelector('#recordForm select[name="KELAS_ID"]');
+  const filterKelasSpp = $('sppFormFilterKelas');
+  const searchSiswaSpp = $('sppFormSearchSiswa');
+
+  // Logika filter daftar opsi santri berdasarkan kelas & kata kunci pencarian
+  function filterOpsiSiswaSpp() {
+    if (!selSiswa) return;
+    const kVal = filterKelasSpp ? String(filterKelasSpp.value) : '';
+    const qVal = searchSiswaSpp ? searchSiswaSpp.value.trim().toLowerCase() : '';
+    const currentSelected = selSiswa.value;
+
+    Array.from(selSiswa.options).forEach(opt => {
+      if (!opt.value) return; // biarkan opsi placeholder "-- Pilih Siswa --"
+      const optKelas = String(opt.getAttribute('data-kelas') || '');
+      const optSearch = String(opt.getAttribute('data-search') || '');
+      const matchKelas = !kVal || optKelas === kVal;
+      const matchSearch = !qVal || optSearch.includes(qVal);
+      const isCurrentlySelected = opt.value === currentSelected;
+
+      opt.hidden = !(matchKelas && matchSearch || isCurrentlySelected);
+    });
+  }
+
+  if (filterKelasSpp) {
+    filterKelasSpp.addEventListener('change', () => {
+      // Saat edit atau buka form, jika kelas difilter, kosongkan pilihan siswa jika tidak cocok kelasnya
+      if (selSiswa && selSiswa.value) {
+        const curOpt = selSiswa.options[selSiswa.selectedIndex];
+        if (curOpt && filterKelasSpp.value && String(curOpt.getAttribute('data-kelas')) !== String(filterKelasSpp.value)) {
+          selSiswa.value = '';
+        }
+      }
+      filterOpsiSiswaSpp();
+      if (selKelas) selKelas.value = filterKelasSpp.value;
+    });
+  }
+
+  if (searchSiswaSpp) {
+    searchSiswaSpp.addEventListener('input', filterOpsiSiswaSpp);
+  }
+
+  // Otomatis isi dropdown Kelas saat Siswa dipilih
   if (selSiswa && selKelas) {
+    // Jika sedang edit data SPP, sinkronkan filter kelas awal dengan kelas santri
+    if (row.SISWA_ID) {
+      const selectedOpt = selSiswa.options[selSiswa.selectedIndex];
+      const kId = selectedOpt ? selectedOpt.getAttribute('data-kelas') : (row.KELAS_ID || '');
+      if (kId) {
+        if (!selKelas.value) selKelas.value = kId;
+        if (filterKelasSpp) filterKelasSpp.value = kId;
+      }
+    }
+
     selSiswa.addEventListener('change', () => {
       const opt = selSiswa.options[selSiswa.selectedIndex];
       const kelasId = opt ? opt.getAttribute('data-kelas') : '';
@@ -1142,6 +1221,7 @@ function openForm(sheet, rowOrId = {}) {
     }
   };
 }
+  
 async function removeRow(sheet, id){
   if(!confirm('Hapus data ini?')) return;
   showLoading(true);
