@@ -1131,7 +1131,7 @@ if (k === 'CATATAN' && sheet === 'PEMBAYARAN_SPP') {
   if (k === 'KEGIATAN' || k === 'CATATAN' || k === 'KETERANGAN' || k === 'ALAMAT' || k === 'TINDAK_LANJUT') {
     return `<label class="full-col">${pretty(k)}<textarea name="${k}">${esc(val)}</textarea></label>`;
   }
-
+}
 function openForm(sheet, rowOrId = {}) {
   let row = {};
   if (typeof rowOrId === 'string') {
