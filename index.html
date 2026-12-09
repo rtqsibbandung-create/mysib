@@ -1000,17 +1000,97 @@ function renderCrud(sheet){
    <tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c])}</td>`).join('')}<td class="table-actions"><button class="btn secondary" onclick="openForm('${sheet}','${esc(r.ID)}')">Edit</button><button class="btn danger" onclick="removeRow('${sheet}','${esc(r.ID)}')">Hapus</button></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
-function fieldHtml(sheet,k,val=''){
-  if(k==='STATUS') return `<label>${pretty(k)}<select name="${k}"><option ${val==='AKTIF'?'selected':''}>AKTIF</option><option ${val==='NONAKTIF'?'selected':''}>NONAKTIF</option></select></label>`;
-  if(k==='JK') return `<label>${pretty(k)}<select name="${k}"><option value="">-</option><option ${val==='L'?'selected':''}>L</option><option ${val==='P'?'selected':''}>P</option></select></label>`;
-  if(k==='WALI_GURU_ID'||k==='GURU_ID') {
-    return `<label>${pretty(k)}<select name="${k}"><option value="">- Pilih -</option>${(state.data.GURU||[]).map(x=>`<option value="${esc(x.ID)}" ${val===x.ID?'selected':''}>${esc(x.NAMA)}</option>`).join('')}</select></label>`;
+function fieldHtml(sheet, k, val = '') {
+  // 1. STATUS: Khusus SPP pakai LUNAS / BELUM LUNAS
+  if (k === 'STATUS') {
+    if (sheet === 'PEMBAYARAN_SPP') {
+      const cur = String(val || 'LUNAS').toUpperCase();
+      return `<label>${pretty(k)}
+        <select name="${k}">
+          <option value="LUNAS" ${cur === 'LUNAS' ? 'selected' : ''}>LUNAS</option>
+          <option value="BELUM LUNAS" ${cur === 'BELUM LUNAS' ? 'selected' : ''}>BELUM LUNAS</option>
+        </select>
+      </label>`;
+    }
+    return `<label>${pretty(k)}<select name="${k}"><option ${val === 'AKTIF' ? 'selected' : ''}>AKTIF</option><option ${val === 'NONAKTIF' ? 'selected' : ''}>NONAKTIF</option></select></label>`;
   }
-  if(k==='KELAS_ID') return `<label>${pretty(k)}<select name="${k}"><option value="">- Pilih -</option>${(state.data.KELAS||[]).map(x=>`<option value="${esc(x.ID)}" ${val===x.ID?'selected':''}>${esc(x.NAMA_KELAS)}</option>`).join('')}</select></label>`;
-  if(k==='MAPEL_ID') return `<label>${pretty(k)}<select name="${k}"><option value="">- Pilih -</option>${(state.data.MAPEL||[]).map(x=>`<option value="${esc(x.ID)}" ${val===x.ID?'selected':''}>${esc(x.NAMA_MAPEL)}</option>`).join('')}</select></label>`;
-  if(k==='SISWA_ID') return `<label>${pretty(k)}<select name="${k}"><option value="">- Pilih -</option>${(state.data.SISWA||[]).map(x=>`<option value="${esc(x.ID)}" ${val===x.ID?'selected':''}>${esc(x.NAMA)}</option>`).join('')}</select></label>`;
-  if(k==='TANGGAL'||k==='TGL_LAHIR') return `<label>${pretty(k)}<input type="date" name="${k}" value="${esc(String(val).slice(0,10))}"></label>`;
-  if(k==='KEGIATAN'||k==='CATATAN'||k==='KETERANGAN'||k==='ALAMAT'||k==='TINDAK_LANJUT') return `<label class="full-col">${pretty(k)}<textarea name="${k}">${esc(val)}</textarea></label>`;
+
+  // 2. BULAN: Dropdown Januari - Desember (Default bulan sekarang)
+  if (k === 'BULAN') {
+    const bulanList = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+    const defaultBulan = bulanList[new Date().getMonth()];
+    const cur = val || defaultBulan;
+    return `<label>${pretty(k)}
+      <select name="${k}" required>
+        <option value="">-- Pilih Bulan --</option>
+        ${bulanList.map(b => `<option value="${b}" ${String(cur).toLowerCase() === b.toLowerCase() ? 'selected' : ''}>${b}</option>`).join('')}
+      </select>
+    </label>`;
+  }
+
+  // 3. TAHUN: Input angka dengan default tahun sekarang
+  if (k === 'TAHUN') {
+    const cur = val || new Date().getFullYear();
+    return `<label>${pretty(k)}<input type="number" name="${k}" value="${esc(cur)}" min="2020" max="2099" required></label>`;
+  }
+
+  // 4. NOMINAL: Input angka khusus uang
+  if (k === 'NOMINAL') {
+    return `<label>${pretty(k)} (Rp)<input type="number" name="${k}" value="${esc(val)}" placeholder="Contoh: 150000" min="0" required></label>`;
+  }
+
+  // 5. PETUGAS_ID: Dropdown Pengguna / Petugas (Otomatis pilih user yang login)
+  if (k === 'PETUGAS_ID') {
+    const users = state.data.PENGGUNA || [];
+    const currentUserVal = val || state.user?.NAMA || state.user?.USERNAME || '';
+    const hasMatch = users.some(u => String(u.NAMA) === String(currentUserVal) || String(u.USERNAME) === String(currentUserVal) || String(u.ID) === String(currentUserVal));
+    return `<label>Petugas
+      <select name="${k}">
+        ${!hasMatch && currentUserVal ? `<option value="${esc(currentUserVal)}" selected>${esc(currentUserVal)}</option>` : ''}
+        ${users.map(u => {
+          const uLabel = u.NAMA || u.USERNAME;
+          const isSel = String(currentUserVal) === String(uLabel) || String(currentUserVal) === String(u.ID);
+          return `<option value="${esc(uLabel)}" ${isSel ? 'selected' : ''}>${esc(uLabel)} (${esc(u.ROLE || '-')})</option>`;
+        }).join('')}
+      </select>
+    </label>`;
+  }
+
+  // 6. SISWA_ID: Tampilkan NIS + Nama + Kelas di dropdown
+  if (k === 'SISWA_ID') {
+    const kelasMap = {};
+    (state.data.KELAS || []).forEach(kl => { kelasMap[String(kl.ID)] = kl.NAMA_KELAS || kl.NAMA || ''; });
+
+    return `<label>Siswa
+      <select name="${k}" required>
+        <option value="">-- Pilih Siswa --</option>
+        ${(state.data.SISWA || []).map(x => {
+          const namaKelas = kelasMap[String(x.KELAS_ID || x.KELAS)] || '';
+          const labelSiswa = `${x.NIS ? x.NIS + ' - ' : ''}${x.NAMA}${namaKelas ? ' (' + namaKelas + ')' : ''}`;
+          return `<option value="${esc(x.ID)}" data-kelas="${esc(x.KELAS_ID || x.KELAS || '')}" ${String(val) === String(x.ID) ? 'selected' : ''}>${esc(labelSiswa)}</option>`;
+        }).join('')}
+      </select>
+    </label>`;
+  }
+
+  // 7. KELAS_ID: Label lebih rapi
+  if (k === 'KELAS_ID') {
+    return `<label>Kelas
+      <select name="${k}">
+        <option value="">-- Pilih Kelas --</option>
+        ${(state.data.KELAS || []).map(x => `<option value="${esc(x.ID)}" ${String(val) === String(x.ID) ? 'selected' : ''}>${esc(x.NAMA_KELAS || x.NAMA)}</option>`).join('')}
+      </select>
+    </label>`;
+  }
+
+  if (k === 'JK') return `<label>${pretty(k)}<select name="${k}"><option value="">-</option><option ${val === 'L' ? 'selected' : ''}>L</option><option ${val === 'P' ? 'selected' : ''}>P</option></select></label>`;
+  if (k === 'WALI_GURU_ID' || k === 'GURU_ID') {
+    return `<label>${pretty(k)}<select name="${k}"><option value="">- Pilih -</option>${(state.data.GURU || []).map(x => `<option value="${esc(x.ID)}" ${val === x.ID ? 'selected' : ''}>${esc(x.NAMA)}</option>`).join('')}</select></label>`;
+  }
+  if (k === 'MAPEL_ID') return `<label>${pretty(k)}<select name="${k}"><option value="">- Pilih -</option>${(state.data.MAPEL || []).map(x => `<option value="${esc(x.ID)}" ${val === x.ID ? 'selected' : ''}>${esc(x.NAMA_MAPEL)}</option>`).join('')}</select></label>`;
+  if (k === 'TANGGAL' || k === 'TGL_LAHIR') return `<label>${pretty(k)}<input type="date" name="${k}" value="${esc(String(val).slice(0, 10))}"></label>`;
+  if (k === 'KEGIATAN' || k === 'CATATAN' || k === 'KETERANGAN' || k === 'ALAMAT' || k === 'TINDAK_LANJUT') return `<label class="full-col">${pretty(k)}<textarea name="${k}">${esc(val)}</textarea></label>`;
+  
   return `<label>${pretty(k)}<input name="${k}" value="${esc(val)}"></label>`;
 }
 
@@ -1023,7 +1103,27 @@ function openForm(sheet, rowOrId = {}) {
   }
   
   const cols = labels[sheet] || [];
-  openModal((row.ID ? 'Edit ' : 'Tambah ') + pretty(sheet), `<form id="recordForm"><div class="form-grid">${cols.map(k=>fieldHtml(sheet,k,row[k]??(k==='TANGGAL'?today():''))).join('')}</div><div class="form-actions"><button type="button" class="btn secondary" onclick="closeModal()">Batal</button><button class="btn primary">Simpan</button></div></form>`);
+  openModal(
+    (row.ID ? 'Edit ' : 'Tambah ') + pretty(sheet),
+    `<form id="recordForm">
+      <div class="form-grid">${cols.map(k => fieldHtml(sheet, k, row[k] ?? (k === 'TANGGAL' ? today() : ''))).join('')}</div>
+      <div class="form-actions">
+        <button type="button" class="btn secondary" onclick="closeModal()">Batal</button>
+        <button class="btn primary">Simpan</button>
+      </div>
+    </form>`
+  );
+
+  // Otomatis isi dropdown Kelas saat Siswa dipilih
+  const selSiswa = document.querySelector('#recordForm select[name="SISWA_ID"]');
+  const selKelas = document.querySelector('#recordForm select[name="KELAS_ID"]');
+  if (selSiswa && selKelas) {
+    selSiswa.addEventListener('change', () => {
+      const opt = selSiswa.options[selSiswa.selectedIndex];
+      const kelasId = opt ? opt.getAttribute('data-kelas') : '';
+      if (kelasId) selKelas.value = kelasId;
+    });
+  }
   
   $('recordForm').onsubmit = async e => {
     e.preventDefault();
@@ -1035,14 +1135,13 @@ function openForm(sheet, rowOrId = {}) {
       toast('Data berhasil disimpan.');
       closeModal();
       await refresh();
-    } catch(err) {
+    } catch (err) {
       toast('Gagal menyimpan: ' + err.message);
     } finally {
       showLoading(false);
     }
   };
 }
-
 async function removeRow(sheet, id){
   if(!confirm('Hapus data ini?')) return;
   showLoading(true);
